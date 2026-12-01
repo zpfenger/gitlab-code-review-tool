@@ -125,7 +125,7 @@ class TestSettingsSchemas:
             "llm_model": "gpt-4",
         }
         settings = SettingsBase(**data)
-        assert settings.daily_schedule_times == '["09:00"]'
+        assert settings.daily_schedule_times == '["03:00"]'
         assert settings.llm_timeout == 120
         assert settings.llm_max_retries == 3
 

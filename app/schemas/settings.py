@@ -26,9 +26,24 @@ class SettingsBase(BaseModel):
     global_svn_password: Optional[str] = None
 
     # 每日调度配置
-    daily_schedule_times: str = Field(default='["09:00"]')
+    daily_schedule_times: str = Field(default='["03:00"]')
     daily_review_days: int = Field(default=1, ge=1, le=30)
     daily_enabled: bool = True
+
+    # Git 原始变更快照
+    git_snapshot_enabled: bool = True
+    git_snapshot_schedule_time: str = "01:00"
+    git_snapshot_workers: int = Field(default=4, ge=1, le=16)
+    git_snapshot_cleanup_enabled: bool = True
+    git_snapshot_cleanup_time: str = "06:00"
+    git_snapshot_retention_days: int = Field(default=7, ge=1)
+
+    @field_validator("git_snapshot_schedule_time", "git_snapshot_cleanup_time")
+    @classmethod
+    def validate_git_snapshot_time(cls, value):
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+            raise ValueError("Git 数据任务时间必须为有效的 HH:MM")
+        return value
 
     # 每周调度配置
     weekly_schedule_time: str = Field(default="09:00")
@@ -41,7 +56,7 @@ class SettingsBase(BaseModel):
 
     # GitLab 项目及成员同步配置
     gitlab_sync_enabled: bool = True
-    gitlab_sync_schedule_time: str = Field(default="03:00")
+    gitlab_sync_schedule_time: str = Field(default="00:00")
     gitlab_sync_default_password: Optional[str] = None
 
     # 外部 API 配置
@@ -55,8 +70,8 @@ class SettingsBase(BaseModel):
     efficiency_monthly_prompt_template: Optional[str] = None
     efficiency_excluded_emails: Optional[str] = None
     # 日常能效聚合调度配置
-    efficiency_daily_enabled: bool = False
-    efficiency_daily_schedule_time: str = Field(default="08:00")
+    efficiency_daily_enabled: bool = True
+    efficiency_daily_schedule_time: str = Field(default="05:00")
     # 月度能效聚合调度配置
     efficiency_monthly_enabled: bool = False
     efficiency_monthly_schedule_day: int = Field(default=1, ge=1, le=28)
@@ -181,6 +196,28 @@ class SettingsUpdate(BaseModel):
     global_svn_url: Optional[str] = None
     global_svn_username: Optional[str] = None
     global_svn_password: Optional[str] = None
+    git_snapshot_enabled: Optional[bool] = None
+    git_snapshot_schedule_time: Optional[str] = None
+    git_snapshot_workers: Optional[int] = Field(None, ge=1, le=16)
+    git_snapshot_cleanup_enabled: Optional[bool] = None
+    git_snapshot_cleanup_time: Optional[str] = None
+    git_snapshot_retention_days: Optional[int] = Field(None, ge=1)
+
+    @field_validator("git_snapshot_schedule_time", "git_snapshot_cleanup_time")
+    @classmethod
+    def validate_git_snapshot_time(cls, value):
+        if value is None or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", value):
+            raise ValueError("Git 数据任务时间必须为有效的 HH:MM")
+        return value
+
+    @field_validator("git_snapshot_enabled", "git_snapshot_workers", "git_snapshot_cleanup_enabled",
+                     "git_snapshot_retention_days")
+    @classmethod
+    def validate_git_snapshot_not_null(cls, value):
+        if value is None:
+            raise ValueError("Git 数据设置不能为 null")
+        return value
+
     daily_schedule_times: Optional[str] = None
     daily_review_days: Optional[int] = None
     daily_enabled: Optional[bool] = None

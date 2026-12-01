@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import logging
 from datetime import date, timedelta
+from app.services.git_change_snapshot import business_today
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -146,7 +147,7 @@ def get_efficiency_list(
 
     # 默认返回最近 30 天
     if not start_date and not end_date:
-        default_start = date.today() - timedelta(days=30)
+        default_start = business_today() - timedelta(days=30)
         query = query.filter(EmployeeEfficiencyDaily.stat_date >= default_start)
 
     # 统计总数
@@ -196,7 +197,7 @@ def get_efficiency_daily(
     if date_str:
         target_date = _parse_date_param(date_str, "date")
     else:
-        target_date = date.today() - timedelta(days=1)
+        target_date = business_today() - timedelta(days=1)
 
     # 获取排除邮箱列表
     excluded_emails = _get_excluded_emails(db)

@@ -8,6 +8,7 @@ from app.models.user import User, Role, user_roles, project_admins, project_memb
 from app.models.employee_efficiency import EmployeeEfficiencyDaily
 from app.models.employee_efficiency_monthly import EmployeeEfficiencyMonthly
 from app.models.token_usage import TokenUsageLog
+from app.models.git_change_snapshot import GitChangeSnapshot
 
 __all__ = [
     'BaseModel', 'TimestampMixin',
@@ -16,5 +17,5 @@ __all__ = [
     'User', 'Role', 'user_roles', 'project_admins', 'project_members',
     'EmployeeEfficiencyDaily',
     'EmployeeEfficiencyMonthly',
-    'TokenUsageLog',
+    'TokenUsageLog', 'GitChangeSnapshot',
 ]

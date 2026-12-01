@@ -64,10 +64,11 @@ def test_daily_efficiency_aggregation_with_yesterday(monkeypatch):
     })
     with patch("app.services.efficiency_aggregator.EfficiencyAggregator") as agg_cls:
         agg_cls.return_value.aggregate = aggregate_mock
+        monkeypatch.setattr(main_mod, "business_today", lambda: date(2026, 12, 1))
         main_mod.run_daily_efficiency_aggregation()
 
     # 断言 aggregator 被昨天日期调用一次
-    expected_date = date.today() - timedelta(days=1)
+    expected_date = date(2026, 11, 30)
     aggregate_mock.assert_called_once_with(expected_date)
 
 
@@ -149,15 +150,11 @@ def test_monthly_efficiency_aggregation(monkeypatch):
     })
     with patch("app.services.efficiency_monthly_aggregator.EfficiencyMonthlyAggregator") as agg_cls:
         agg_cls.return_value.aggregate = aggregate_mock
+        monkeypatch.setattr(main_mod, "business_today", lambda: date(2026, 12, 1))
         main_mod.run_monthly_efficiency_aggregation()
 
     # 断言 aggregator 被上月年月调用
-    today = date.today()
-    if today.month == 1:
-        expected_ym = f"{today.year - 1}-12"
-    else:
-        expected_ym = f"{today.year}-{today.month - 1:02d}"
-    aggregate_mock.assert_called_once_with(expected_ym)
+    aggregate_mock.assert_called_once_with("2026-11")
 
 
 def test_monthly_efficiency_skipped_when_disabled(monkeypatch):

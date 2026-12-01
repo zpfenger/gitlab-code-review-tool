@@ -158,9 +158,10 @@ def test_list_requires_login(client):
     assert resp.status_code == 401
 
 
-def test_list_default_yesterday(client, db_session, login_as_admin):
+def test_list_default_yesterday(client, db_session, login_as_admin, monkeypatch):
     """默认查询昨天，返回 items + team_stats"""
-    yesterday = date.today() - timedelta(days=1)
+    monkeypatch.setattr("app.api.efficiency.business_today", lambda: date(2026, 12, 1))
+    yesterday = date(2026, 11, 30)
     _seed(db_session, "a@b.com", "Alice", yesterday, score=85)
     _seed(db_session, "c@d.com", "Carol", yesterday, score=70)
     resp = client.get("/api/efficiency/list")

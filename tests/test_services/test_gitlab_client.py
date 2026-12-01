@@ -1,7 +1,7 @@
 # tests/test_services/test_gitlab_client.py
 """GitLab 客户端测试"""
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import ANY, Mock, patch, MagicMock
 from types import SimpleNamespace
 import gitlab.exceptions
 from app.services.gitlab_client import GitLabClient, GitLabAuthError, GitLabConnectionError
@@ -34,7 +34,14 @@ class TestGitLabClient:
             "https://gitlab.example.com",
             private_token="test-token",
             timeout=60,
+            session=ANY,
         )
+        session = mock_gitlab.call_args.kwargs['session']
+        import requests
+        with patch.object(requests.Session, 'send') as send:
+            with pytest.raises(ValueError, match='实例地址'):
+                session.get('https://other.example/api/v4/projects')
+            send.assert_not_called()
 
     def test_test_connection_success(self, client, mock_gitlab):
         """测试连接成功"""

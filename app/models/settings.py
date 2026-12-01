@@ -34,9 +34,18 @@ class Settings(BaseModel):
     global_svn_password = Column(String(500), nullable=True, comment="SVN 密码 (加密存储)")
 
     # 每日调度配置
-    daily_schedule_times = Column(Text, nullable=False, default='["09:00"]', comment="每日调度时间列表 (JSON 数组)")
+    daily_schedule_times = Column(Text, nullable=False, default='["03:00"]', comment="每日调度时间列表 (JSON 数组)")
     daily_review_days = Column(Integer, default=1, comment="每日审查天数范围（往前推N天）")
     daily_enabled = Column(Boolean, default=True, comment="是否启用每日定时任务")
+
+    # Git 原始变更快照
+    git_snapshot_enabled = Column(Boolean, nullable=False, default=True)
+    git_snapshot_schedule_time = Column(String(5), nullable=False, default="01:00")
+    git_snapshot_workers = Column(Integer, nullable=False, default=4)
+    git_snapshot_cleanup_enabled = Column(Boolean, nullable=False, default=True)
+    git_snapshot_cleanup_time = Column(String(5), nullable=False, default="06:00")
+    git_snapshot_retention_days = Column(Integer, nullable=False, default=7)
+    git_snapshot_schedule_initialized = Column(Boolean, nullable=False, default=False)
 
     # 每周调度配置
     weekly_schedule_time = Column(String(5), nullable=True, default="09:00", comment="每周调度时间 (HH:MM)")
@@ -60,8 +69,8 @@ class Settings(BaseModel):
     efficiency_excluded_emails = Column(Text, nullable=True, comment="人员能效排除邮箱列表 (JSON 数组)")
 
     # 日常能效聚合调度配置
-    efficiency_daily_enabled = Column(Boolean, default=False, comment="是否启用日常能效定时聚合")
-    efficiency_daily_schedule_time = Column(String(5), nullable=True, default="08:00", comment="日常能效聚合时间 (HH:MM)")
+    efficiency_daily_enabled = Column(Boolean, default=True, comment="是否启用日常能效定时聚合")
+    efficiency_daily_schedule_time = Column(String(5), nullable=True, default="05:00", comment="日常能效聚合时间 (HH:MM)")
 
     # 月度能效聚合调度配置
     efficiency_monthly_enabled = Column(Boolean, default=False, comment="是否启用月度能效定时聚合")
@@ -74,7 +83,7 @@ class Settings(BaseModel):
 
     # GitLab 同步配置
     gitlab_sync_enabled = Column(Boolean, default=True, nullable=True, comment="是否启用 GitLab 项目及成员自动同步")
-    gitlab_sync_schedule_time = Column(String(5), nullable=True, default="03:00", comment="每日同步时间 (HH:MM)")
+    gitlab_sync_schedule_time = Column(String(5), nullable=True, default="00:00", comment="每日同步时间 (HH:MM)")
     gitlab_sync_default_password = Column(String(500), nullable=True, comment="新建同步用户的初始密码（加密存储）")
 
     # 报告配置

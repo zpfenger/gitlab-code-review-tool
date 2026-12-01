@@ -4,18 +4,26 @@ from loguru import logger
 import os
 
 DATABASE_URL = os.environ.get('DATABASE_URL', 'sqlite:///./data/config.db')
+IS_SQLITE = DATABASE_URL.startswith('sqlite')
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args={"check_same_thread": False}  # SQLite 需要
+    # check_same_thread: 采集线程池会跨线程使用连接；
+    # timeout: 并发写入等待锁的上限，默认 5s 在高峰期容易直接报 database is locked
+    connect_args={"check_same_thread": False, "timeout": 30} if IS_SQLITE else {},
 )
 
 
 @event.listens_for(engine, "connect")
-def _enable_foreign_keys(dbapi_conn, connection_record):
-    """每个新连接启用外键约束（SQLite 默认关闭）"""
+def _configure_sqlite(dbapi_conn, connection_record):
+    """每个新连接的 SQLite 配置：外键约束 + WAL 并发模式。"""
+    if not IS_SQLITE:
+        return
     cursor = dbapi_conn.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
+    # WAL 允许读写并行，避免快照采集多线程写与消费端读互相阻塞
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -42,9 +50,24 @@ def init_db():
 
     # 兼容旧迁移：数据迁移和特殊处理
     _migrate_schedule_data()
+    _initialize_git_snapshot_schedule(engine)
     _migrate_webhook_unique_indexes()
     _init_system_roles()
     _migrate_remove_project_member_roles()
+
+
+def _initialize_git_snapshot_schedule(db_engine):
+    """首次启用快照时采用用户确认的时间；以持久标记保护后续自定义设置。
+
+    只调整时间，不改变任何任务的启用状态——升级不应替管理员打开原本关闭的功能。
+    """
+    with db_engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE settings SET gitlab_sync_schedule_time='00:00', "
+            "daily_schedule_times='[\"03:00\"]', efficiency_daily_schedule_time='05:00', "
+            "git_snapshot_schedule_initialized=1 "
+            "WHERE git_snapshot_schedule_initialized IS NULL OR git_snapshot_schedule_initialized=0"
+        ))
 
 
 def _migrate_schedule_data():
@@ -58,6 +81,12 @@ def _migrate_schedule_data():
     # 旧字段存在且新字段也存在时进行数据迁移
     if 'schedule_times' in existing and 'daily_schedule_times' in existing:
         with engine.connect() as conn:
+            if 'git_snapshot_schedule_initialized' in existing:
+                initialized = conn.execute(text(
+                    "SELECT COUNT(*) FROM settings WHERE git_snapshot_schedule_initialized=1"
+                )).scalar()
+                if initialized:
+                    return
             # 检查是否已迁移（daily_schedule_times 有非默认值）
             result = conn.execute(text(
                 "SELECT COUNT(*) FROM settings WHERE daily_schedule_times IS NOT NULL AND daily_schedule_times != '[\"09:00\"]'"

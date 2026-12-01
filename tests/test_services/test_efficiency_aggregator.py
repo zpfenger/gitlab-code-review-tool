@@ -37,7 +37,7 @@ def gitlab_client_factory():
         client.get_commits.side_effect = lambda project_id, since=None, until=None, \
             ref_name=None, exclude_merge_commits=True, **kw: \
             commits_by_branch.get(ref_name, [])
-        client.get_commit_diff.side_effect = lambda project_id, sha: \
+        client.get_commit_diff.side_effect = lambda project_id, sha, **kw: \
             diffs_by_sha.get(sha, [])
         return client
     return _factory

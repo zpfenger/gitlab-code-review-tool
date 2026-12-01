@@ -296,7 +296,7 @@
                         <label for="efficiency_daily_schedule_time" class="form-label">执行时间</label>
                         <input type="time" class="form-input" id="efficiency_daily_schedule_time"
                                name="efficiency_daily_schedule_time"
-                               value="{{ settings.efficiency_daily_schedule_time or '08:00' }}">
+                               value="{{ settings.efficiency_daily_schedule_time or '05:00' }}">
                         <small class="text-muted">每天自动聚合前一天的人员能效数据</small>
                     </div>
                 </div>
@@ -437,7 +437,7 @@
                         <label for="gitlab_sync_schedule_time" class="form-label">每日同步时间</label>
                         <input type="time" class="form-input" id="gitlab_sync_schedule_time"
                                name="gitlab_sync_schedule_time"
-                               value="{{ settings.gitlab_sync_schedule_time or '03:00' }}">
+                               value="{{ settings.gitlab_sync_schedule_time or '00:00' }}">
                     </div>
                     <div class="form-group">
                         <label for="gitlab_sync_default_password" class="form-label">新建账号初始密码</label>
@@ -448,6 +448,47 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Git change snapshots -->
+    <div class="panel" style="margin-bottom: var(--space-4);">
+        <div class="panel-heading">
+            <div class="panel-title"><i class="bi bi-database"></i> Git 变更数据采集与保存</div>
+        </div>
+        <div class="panel-body">
+            <p class="text-muted">提前采集前一天的 Git 变更，供代码审查、人员能效和重算复用。所有任务按北京时间执行。</p>
+            <div class="form-group">
+                <input type="checkbox" id="git_snapshot_enabled" name="git_snapshot_enabled" {% if settings.git_snapshot_enabled %}checked{% endif %}>
+                <label for="git_snapshot_enabled">启用定时采集</label>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4);">
+                <div class="form-group">
+                    <label class="form-label" for="git_snapshot_schedule_time">采集时间</label>
+                    <input type="time" class="form-input" id="git_snapshot_schedule_time" name="git_snapshot_schedule_time" value="{{ settings.git_snapshot_schedule_time or '01:00' }}" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="git_snapshot_workers">同时采集项目数</label>
+                    <input type="number" class="form-input" id="git_snapshot_workers" name="git_snapshot_workers" min="1" max="16" value="{{ settings.git_snapshot_workers or 4 }}" required>
+                    <small class="text-muted">默认 4 个。出现 GitLab 限流时可降低并发数。</small>
+                </div>
+            </div>
+            <div class="form-group">
+                <input type="checkbox" id="git_snapshot_cleanup_enabled" name="git_snapshot_cleanup_enabled" {% if settings.git_snapshot_cleanup_enabled %}checked{% endif %}>
+                <label for="git_snapshot_cleanup_enabled">启用过期数据清理</label>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4);">
+                <div class="form-group">
+                    <label class="form-label" for="git_snapshot_cleanup_time">清理时间</label>
+                    <input type="time" class="form-input" id="git_snapshot_cleanup_time" name="git_snapshot_cleanup_time" value="{{ settings.git_snapshot_cleanup_time or '06:00' }}" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="git_snapshot_retention_days">保留天数</label>
+                    <input type="number" class="form-input" id="git_snapshot_retention_days" name="git_snapshot_retention_days" min="1" value="{{ settings.git_snapshot_retention_days or 7 }}" required>
+                    <small class="text-muted">按变更日期保留最近 N 天；正在使用的数据跳过清理。报告与能效结果继续保留。</small>
+                </div>
+            </div>
+            <small class="text-muted">历史数据已清理时，重算会自动重新采集；重算已有数据时复用保存内容。耗时和完成数量可在运行日志查看。</small>
         </div>
     </div>
 
@@ -504,10 +545,10 @@
 {% block extra_js %}
 <script>
 // Initialize daily schedule times
-const initialDailyTimes = {{ settings.daily_schedule_times | default('["09:00"]') | safe }};
+const initialDailyTimes = {{ settings.daily_schedule_times | default('["03:00"]') | safe }};
 const dailyScheduleTimes = typeof initialDailyTimes === 'string'
     ? JSON.parse(initialDailyTimes)
-    : (Array.isArray(initialDailyTimes) ? initialDailyTimes : ['09:00']);
+    : (Array.isArray(initialDailyTimes) ? initialDailyTimes : ['03:00']);
 
 function renderDailyScheduleTimes() {
     const container = document.getElementById('dailyScheduleTimesContainer');
@@ -527,7 +568,7 @@ function renderDailyScheduleTimes() {
 }
 
 function addDailyScheduleTime() {
-    dailyScheduleTimes.push('09:00');
+    dailyScheduleTimes.push('03:00');
     renderDailyScheduleTimes();
 }
 
@@ -583,6 +624,12 @@ document.getElementById('settingsForm').addEventListener('submit', async functio
         wecom_webhook_url: formData.get('wecom_webhook_url') || null,
         feishu_enabled: formData.get('feishu_enabled') === 'on',
         feishu_webhook_url: formData.get('feishu_webhook_url') || null,
+        git_snapshot_enabled: formData.get('git_snapshot_enabled') === 'on',
+        git_snapshot_schedule_time: formData.get('git_snapshot_schedule_time'),
+        git_snapshot_workers: Number(formData.get('git_snapshot_workers')),
+        git_snapshot_cleanup_enabled: formData.get('git_snapshot_cleanup_enabled') === 'on',
+        git_snapshot_cleanup_time: formData.get('git_snapshot_cleanup_time'),
+        git_snapshot_retention_days: Number(formData.get('git_snapshot_retention_days')),
         daily_schedule_times: JSON.stringify(times),
         daily_review_days: parseInt(formData.get('daily_review_days')) || 1,
         daily_enabled: formData.get('daily_enabled') === 'on',
@@ -593,7 +640,7 @@ document.getElementById('settingsForm').addEventListener('submit', async functio
         efficiency_monthly_prompt_template: formData.get('efficiency_monthly_prompt_template') || null,
         efficiency_excluded_emails: formData.get('efficiency_excluded_emails') || null,
         efficiency_daily_enabled: formData.get('efficiency_daily_enabled') === 'on',
-        efficiency_daily_schedule_time: formData.get('efficiency_daily_schedule_time') || '08:00',
+        efficiency_daily_schedule_time: formData.get('efficiency_daily_schedule_time') || '05:00',
         efficiency_monthly_enabled: formData.get('efficiency_monthly_enabled') === 'on',
         efficiency_monthly_schedule_day: parseInt(formData.get('efficiency_monthly_schedule_day')) || 1,
         efficiency_monthly_schedule_time: formData.get('efficiency_monthly_schedule_time') || '02:00',
@@ -604,7 +651,7 @@ document.getElementById('settingsForm').addEventListener('submit', async functio
         weekly_review_prompt: formData.get('weekly_review_prompt') || null,
         scheduler_enabled: formData.get('scheduler_enabled') === 'on',
         gitlab_sync_enabled: formData.get('gitlab_sync_enabled') === 'on',
-        gitlab_sync_schedule_time: formData.get('gitlab_sync_schedule_time') || '03:00',
+        gitlab_sync_schedule_time: formData.get('gitlab_sync_schedule_time') || '00:00',
         gitlab_sync_default_password: formData.get('gitlab_sync_default_password') || null
     };
 

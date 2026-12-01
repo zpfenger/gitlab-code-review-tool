@@ -6,6 +6,7 @@ from loguru import logger
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
+from app.services.git_change_snapshot import SHANGHAI, business_today
 
 
 class ReviewScheduler:
@@ -17,7 +18,7 @@ class ReviewScheduler:
         self.is_running = False
         self._current_task_id: Optional[str] = None
 
-    def setup_daily_task(self, time: str, callback: Callable, job_id: str = 'daily_review') -> None:
+    def setup_daily_task(self, time: str, callback: Callable, job_id: str = 'daily_review', name: str = '每日代码审查') -> None:
         """
         设置每日任务
 
@@ -27,20 +28,22 @@ class ReviewScheduler:
             job_id: 任务 ID
         """
         hour, minute = time.split(':')
-        trigger = CronTrigger(hour=int(hour), minute=int(minute))
+        trigger = CronTrigger(hour=int(hour), minute=int(minute), timezone=SHANGHAI)
 
         # 移除旧任务
         if self.scheduler and self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
 
         if self.scheduler is None:
-            self.scheduler = BackgroundScheduler()
+            self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
 
         self.scheduler.add_job(
             callback,
             trigger=trigger,
             id=job_id,
-            name='每日代码审查',
+            name=name,
+            max_instances=1,
+            misfire_grace_time=3600,
             replace_existing=True
         )
         logger.info(f"已设置每日任务: {time}")
@@ -56,10 +59,10 @@ class ReviewScheduler:
             job_id: 任务 ID
         """
         hour, minute = time.split(':')
-        trigger = CronTrigger(day_of_week=weekday, hour=int(hour), minute=int(minute))
+        trigger = CronTrigger(day_of_week=weekday, hour=int(hour), minute=int(minute), timezone=SHANGHAI)
 
         if self.scheduler is None:
-            self.scheduler = BackgroundScheduler()
+            self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
 
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
@@ -84,10 +87,10 @@ class ReviewScheduler:
             job_id: 任务 ID
         """
         hour, minute = time.split(':')
-        trigger = CronTrigger(day=day, hour=int(hour), minute=int(minute))
+        trigger = CronTrigger(day=day, hour=int(hour), minute=int(minute), timezone=SHANGHAI)
 
         if self.scheduler is None:
-            self.scheduler = BackgroundScheduler()
+            self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
 
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
@@ -111,10 +114,10 @@ class ReviewScheduler:
             job_id: 任务 ID
         """
         hour, minute = time.split(':')
-        trigger = CronTrigger(hour=int(hour), minute=int(minute))
+        trigger = CronTrigger(hour=int(hour), minute=int(minute), timezone=SHANGHAI)
 
         if self.scheduler is None:
-            self.scheduler = BackgroundScheduler()
+            self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
 
         if self.scheduler.get_job(job_id):
             self.scheduler.remove_job(job_id)
@@ -135,7 +138,7 @@ class ReviewScheduler:
         """启动调度器"""
         if not self.is_running:
             if self.scheduler is None:
-                self.scheduler = BackgroundScheduler()
+                self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
             self.scheduler.start()
             self.is_running = True
             logger.info("任务调度器已启动")
@@ -224,7 +227,7 @@ class ReviewScheduler:
             任务 ID
         """
         if self.scheduler is None:
-            self.scheduler = BackgroundScheduler()
+            self.scheduler = BackgroundScheduler(timezone=SHANGHAI)
 
         if trigger_type == 'cron':
             trigger = CronTrigger(**trigger_kwargs)
@@ -272,7 +275,7 @@ def run_monthly_efficiency_aggregation():
     from app.security import security_service
     from app.services.efficiency_monthly_aggregator import EfficiencyMonthlyAggregator
 
-    today = date.today()
+    today = business_today()
     # 计算上月
     if today.month == 1:
         year = today.year - 1

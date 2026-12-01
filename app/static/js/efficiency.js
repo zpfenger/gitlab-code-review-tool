@@ -26,25 +26,27 @@
     var chartCodeTop, chartGradePie, chartTrend, chartMonthlyTrend;
 
     // ── 工具（fmtDate/escapeHtml/renderMarkdown 已提取到 app.js）──
+    // 用 UTC 运算处理上海日历日，避免浏览器本地时区和夏令时影响。
+    function businessDate() {
+        return new Date(Date.now() + 8 * 60 * 60 * 1000);
+    }
+
     function yesterday() {
-        var d = new Date();
-        d.setDate(d.getDate() - 1);
-        return window.fmtDate(d);
+        var d = businessDate();
+        d.setUTCDate(d.getUTCDate() - 1);
+        return d.toISOString().slice(0, 10);
     }
 
     function weekStart() {
-        var d = new Date();
-        var day = d.getDay();
+        var d = businessDate();
+        var day = d.getUTCDay();
         var diff = day === 0 ? 6 : day - 1;
-        d.setDate(d.getDate() - diff);
-        return window.fmtDate(d);
+        d.setUTCDate(d.getUTCDate() - diff);
+        return d.toISOString().slice(0, 10);
     }
 
     function currentMonth() {
-        var d = new Date();
-        var y = d.getFullYear();
-        var m = String(d.getMonth() + 1).padStart(2, '0');
-        return y + '-' + m;
+        return businessDate().toISOString().slice(0, 7);
     }
 
     function gradeBadge(grade) {
@@ -1046,7 +1048,6 @@
 
     // ── 快速查询按钮 ─────────────────────────────
     function applyQuickFilter(range) {
-        var today = new Date();
         var start, end;
 
         if (range === 'yesterday') {
@@ -1056,9 +1057,7 @@
             start = weekStart();
             end = yesterday();
         } else if (range === 'thisMonth') {
-            var y = today.getFullYear();
-            var m = String(today.getMonth() + 1).padStart(2, '0');
-            start = y + '-' + m + '-01';
+            start = currentMonth() + '-01';
             end = yesterday();
         }
 

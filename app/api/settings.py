@@ -11,7 +11,7 @@ from app.models import User
 from app.models.settings import Settings
 from app.schemas.settings import SettingsUpdate, SettingsResponse, GitlabTestRequest
 from app.schemas.response import ApiResponse
-from app.services.gitlab_client import GitLabClient
+from app.services.gitlab_client import GitLabClient, global_gitlab_url
 from app.services.llm_payload import build_thinking
 from app.services.svn_uploader import SVNUploader
 from app.security import security_service
@@ -133,7 +133,7 @@ async def update_settings(
                 update_data[field] = security_service.encrypt(value)
 
     if not settings:
-        settings = Settings(**update_data)
+        settings = Settings(**update_data, git_snapshot_schedule_initialized=True)
         db.add(settings)
     else:
         for key, value in update_data.items():
@@ -159,18 +159,23 @@ def _refresh_scheduler(settings: Settings):
     try:
         from app.main import scheduler, run_scheduled_task, _run_gitlab_sync_scheduled
         from app.main import run_daily_efficiency_aggregation, run_monthly_efficiency_aggregation
-        if not scheduler or not settings.scheduler_enabled:
+        if not scheduler:
             return
 
         # 移除所有旧的调度任务
         if scheduler.scheduler:
             for job in scheduler.scheduler.get_jobs():
-                if job.id.startswith('daily_review') or job.id.startswith('weekly_review') or job.id.startswith('gitlab_sync') or job.id.startswith('efficiency_'):
+                if job.id.startswith('daily_review') or job.id.startswith('weekly_review') or job.id.startswith('gitlab_sync') or job.id.startswith('efficiency_') or job.id.startswith('git_snapshot_'):
                     scheduler.scheduler.remove_job(job.id)
+
+        from app.services.git_snapshot_jobs import register_git_snapshot_jobs
+        register_git_snapshot_jobs(scheduler, settings)
+        if not settings.scheduler_enabled:
+            return
 
         # 注册每日任务
         if settings.daily_enabled:
-            times = json.loads(settings.daily_schedule_times) if settings.daily_schedule_times else ['09:00']
+            times = json.loads(settings.daily_schedule_times) if settings.daily_schedule_times else ['03:00']
             for idx, t in enumerate(times):
                 job_id = f'daily_review_{idx}' if idx > 0 else 'daily_review'
                 scheduler.setup_daily_task(
@@ -230,11 +235,16 @@ async def test_gitlab_connection(
 ):
     """Test GitLab connection using provided credentials"""
     token = request.token
+    gitlab_url = request.gitlab_url
 
     # 前端未传 token 时，从数据库取已保存的
     if not token:
         settings = db.query(Settings).first()
         if settings and settings.global_gitlab_token:
+            try:
+                gitlab_url = global_gitlab_url(settings.global_gitlab_url, request.gitlab_url)
+            except ValueError as exc:
+                return ApiResponse.fail(code="VALIDATION_ERROR", message=str(exc))
             try:
                 token = security_service.decrypt(settings.global_gitlab_token)
             except Exception:
@@ -243,7 +253,7 @@ async def test_gitlab_connection(
     if not token:
         return ApiResponse.fail(code="VALIDATION_ERROR", message="GitLab Token 不能为空")
 
-    client = GitLabClient(request.gitlab_url, token)
+    client = GitLabClient(gitlab_url, token)
     success = client.test_connection()
 
     return ApiResponse(

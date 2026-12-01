@@ -2,9 +2,46 @@
 """GitLab API 客户端服务"""
 import gitlab
 import gitlab.exceptions
+import requests
+from urllib.parse import urlsplit
 from typing import List, Dict, Optional, Any
 from loguru import logger
 from datetime import datetime
+
+
+def _origin(url):
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None:
+        raise ValueError("GitLab 地址无效")
+    port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+    return parts.scheme, parts.hostname, port
+
+
+def global_gitlab_url(configured, requested=None):
+    """全局凭据只用于系统配置的实例，始终返回受信配置中的地址。"""
+    trusted = (configured or "").strip().rstrip("/")
+    if not trusted:
+        raise ValueError("未配置全局 GitLab 地址")
+    target = (requested or trusted).strip().rstrip("/")
+    parts = urlsplit(target)
+    if (_origin(target) != _origin(trusted) or parts.path != urlsplit(trusted).path
+            or parts.query or parts.fragment):
+        raise ValueError("GitLab 地址与系统全局实例不一致")
+    return trusted
+
+
+class _GitLabSession(requests.Session):
+    """同时限制 SDK 翻页和 HTTP 重定向产生的后续请求。"""
+    def __init__(self, base_url):
+        super().__init__()
+        self.instance_origin = _origin(base_url)
+        self.base_path = urlsplit(base_url).path.rstrip("/") + "/"
+        self.trust_env = False
+
+    def send(self, request, **kwargs):
+        if _origin(request.url) != self.instance_origin or not urlsplit(request.url).path.startswith(self.base_path):
+            raise ValueError("GitLab 请求超出配置的实例地址")
+        return super().send(request, **kwargs)
 
 
 class GitLabAuthError(Exception):
@@ -43,10 +80,8 @@ class GitLabClient:
             gitlab_url,
             private_token=access_token,
             timeout=60,
+            session=_GitLabSession(gitlab_url),
         )
-        # 禁用系统代理（HTTP_PROXY/HTTPS_PROXY 环境变量）：GitLab 为内网服务应直连，
-        # 走本地代理（如 Clash）时隧道偶发失效会导致请求黑洞式挂起
-        self.client.session.trust_env = False
         self._user_profile_cache: Dict[int, Dict[str, Any]] = {}
 
     def test_connection(self) -> bool:
@@ -270,7 +305,8 @@ class GitLabClient:
     def get_branches(
         self,
         project_id: int,
-        search: Optional[str] = None
+        search: Optional[str] = None,
+        strict: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         获取项目分支列表
@@ -321,6 +357,8 @@ class GitLabClient:
             ) from e
         except Exception as e:
             logger.error(f"获取分支列表失败 (project_id={project_id}): {type(e).__name__}: {e}")
+            if strict:
+                raise
             return []
 
     def get_commits(
@@ -331,7 +369,8 @@ class GitLabClient:
         ref_name: Optional[str] = None,
         author: Optional[str] = None,
         per_page: int = 100,
-        exclude_merge_commits: bool = True
+        exclude_merge_commits: bool = True,
+        strict: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         获取提交列表（自动翻页获取全部）
@@ -384,6 +423,8 @@ class GitLabClient:
                     "author_name": commit.author_name,
                     "author_email": commit.author_email,
                     "created_at": commit.created_at,
+                    "committed_date": getattr(commit, "committed_date", None) if isinstance(getattr(commit, "committed_date", None), str) else commit.created_at,
+                    "authored_date": getattr(commit, "authored_date", None) if isinstance(getattr(commit, "authored_date", None), str) else None,
                     "web_url": commit.web_url,
                     "parent_ids": parent_ids,
                     "is_merge_commit": len(parent_ids) >= 2,
@@ -398,12 +439,15 @@ class GitLabClient:
             ) from e
         except Exception as e:
             logger.error(f"获取提交列表失败 (project_id={project_id}): {type(e).__name__}: {e}")
+            if strict:
+                raise
             return []
 
     def get_commit_diff(
         self,
         project_id: int,
-        commit_sha: str
+        commit_sha: str,
+        strict: bool = False,
     ) -> Optional[List[Dict[str, Any]]]:
         """
         获取提交差异
@@ -444,6 +488,8 @@ class GitLabClient:
                     old_path = getattr(d, "old_path", None) or (d.get("old_path", "") if hasattr(d, "get") else "")
 
                 if not diff_content and not new_path:
+                    if strict:
+                        raise RuntimeError("Git diff 条目缺少文件路径")
                     logger.debug(f"diff 条目缺少 diff 和 new_path，跳过: {d}")
                     continue
 
@@ -454,6 +500,8 @@ class GitLabClient:
                     "new_file": d.get("new_file", False) if isinstance(d, dict) else getattr(d, "new_file", False),
                     "deleted_file": d.get("deleted_file", False) if isinstance(d, dict) else getattr(d, "deleted_file", False),
                     "renamed_file": d.get("renamed_file", False) if isinstance(d, dict) else getattr(d, "renamed_file", False),
+                    **{key: d.get(key) if isinstance(d, dict) else getattr(d, key, None)
+                       for key in ("a_mode", "b_mode", "too_large", "collapsed", "truncated")},
                 })
 
             logger.debug(
@@ -471,6 +519,8 @@ class GitLabClient:
             ) from e
         except Exception as e:
             logger.error(f"获取提交差异失败 (project_id={project_id}, sha={commit_sha[:8]}): {type(e).__name__}: {e}")
+            if strict:
+                raise
             return []
 
     def get_file_content(

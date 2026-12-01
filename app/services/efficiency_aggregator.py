@@ -10,6 +10,10 @@
 """
 from __future__ import annotations
 import json
+from contextlib import ExitStack
+from app.models.settings import Settings
+from app.services.gitlab_client import global_gitlab_url
+from app.services.git_change_snapshot import GitChangeSnapshotService, day_bounds
 from datetime import date, datetime
 from typing import Callable, Dict, Optional, Set, Any
 
@@ -56,47 +60,38 @@ class EfficiencyAggregator:
 
     # ── 主入口 ────────────────────────────────────────
     def aggregate(self, target_date: date, only_emails: Optional[Set[str]] = None) -> Dict[str, Any]:
-        """对指定日期做一次聚合（幂等，重复调用会 UPSERT）
-
-        Args:
-            target_date: 目标日期
-            only_emails: 若提供（小写邮箱集合），仅写入这些作者；None 表示全员
-        """
+        """先确保全部项目原始快照就绪，再按邮箱聚合并调用 LLM。"""
         logger.info(f"开始聚合人员能效: {target_date}")
-
         per_author: Dict[str, Dict[str, Any]] = {}
-
         projects = self.db.query(Project).filter(Project.is_active == True).all()
+        settings = self.db.query(Settings).first()
         global_seen_sha: Set[str] = set()
 
-        for project in projects:
-            try:
-                client = self.gitlab_client_factory(project)
-                self._collect_project(project, client, target_date,
-                                       per_author, global_seen_sha)
-            except Exception as e:
-                logger.error(f"项目 {project.name} 聚合失败: {e}")
+        with ExitStack() as scope:
+            # 全部输入完整后才写分析结果，禁止缺少项目的部分全员评分。
+            clients = [(project, scope.enter_context(GitChangeSnapshotService(
+                self.db, self.gitlab_client_factory,
+                global_gitlab_url(settings.global_gitlab_url, project.gitlab_url) if settings else project.gitlab_url,
+            ).open_project(project, target_date))) for project in projects]
+            for project, client in clients:
+                self._collect_project(project, client, target_date, per_author, global_seen_sha)
 
-        success = 0
-        failed = 0
-        for email, data in per_author.items():
-            if only_emails is not None and email.lower() not in only_emails:
-                continue
-            try:
-                self._upsert_author(email, data, target_date)
-                success += 1
-            except Exception as e:
-                logger.exception(f"写入 {email} 能效记录失败: {e}")
-                failed += 1
+            success = 0
+            failed = 0
+            for email, data in per_author.items():
+                if only_emails is not None and email.lower() not in only_emails:
+                    continue
+                try:
+                    self._upsert_author(email, data, target_date)
+                    success += 1
+                except Exception:
+                    logger.exception(f"写入 {email} 能效记录失败")
+                    failed += 1
 
-        result = {
-            "target_date": target_date.isoformat(),
-            "authors_total": len(per_author),
-            "authors_success": success,
-            "authors_failed": failed,
-        }
-        logger.info(f"人员能效聚合完成: {result}")
-        return result
+            result = {"target_date": target_date.isoformat(), "authors_total": len(per_author),
+                      "authors_success": success, "authors_failed": failed}
+            logger.info(f"人员能效聚合完成: {result}")
+            return result
 
     def _collect_project(
         self,
@@ -118,10 +113,8 @@ class EfficiencyAggregator:
         branches = [b for b in all_branches
                     if b.get("name") not in exclude_branches]
 
-        since_iso = datetime.combine(target_date,
-                                      datetime.min.time()).isoformat() + "Z"
-        until_iso = datetime.combine(target_date,
-                                      datetime.max.time()).isoformat() + "Z"
+        start, end = day_bounds(target_date)
+        since_iso, until_iso = start.isoformat(), end.isoformat()
 
         for branch_info in branches:
             branch_name = branch_info.get("name", "")
@@ -183,6 +176,15 @@ class EfficiencyAggregator:
                         bucket["diffs_text"].append(
                             f"--- {path} ---\n{diff_text}"
                         )
+
+        # 被 GitLab 标记为不完整的 diff 只影响该提交的行数统计，需显式提示
+        incomplete = getattr(client, "incomplete_commits", None) or {}
+        if incomplete:
+            sample = ", ".join(list(incomplete)[:5])
+            logger.warning(
+                f"项目 {project.name} 存在不完整 diff（已按现有内容统计）: "
+                f"提交数={len(incomplete)}, 示例={sample}"
+            )
 
     def _upsert_author(
         self,

@@ -11,6 +11,7 @@ import json
 import re
 import threading
 from datetime import date, datetime, timedelta
+from app.services.git_change_snapshot import business_today
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -468,7 +469,7 @@ def _resolve_date_filter(
     target = (
         date.fromisoformat(date_str)
         if date_str
-        else date.today() - timedelta(days=1)
+        else business_today() - timedelta(days=1)
     )
     return "single", target, None, None
 
@@ -857,7 +858,7 @@ async def get_detail(
     target = (
         date.fromisoformat(date_str)
         if date_str
-        else date.today() - timedelta(days=1)
+        else business_today() - timedelta(days=1)
     )
 
     summary = (

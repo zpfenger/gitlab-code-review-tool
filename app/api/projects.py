@@ -5,10 +5,10 @@ from sqlalchemy.orm import Session
 from typing import Any, Dict, List, Set
 from app.database import get_db
 from app.api.deps import get_current_user
-from app.models import Project, User, Role
+from app.models import Project, User, Role, Settings
 from app.schemas.project import ProjectCreate, ProjectUpdate, ProjectResponse
 from app.schemas.response import ApiResponse
-from app.services.gitlab_client import GitLabClient, GitLabAuthError, GitLabConnectionError
+from app.services.gitlab_client import GitLabClient, GitLabAuthError, GitLabConnectionError, global_gitlab_url
 from app.security import security_service
 from app.api.deps import get_current_user_full, require_system_admin, require_project_admin
 from app.core.permissions import get_readable_project_ids, can_read_project, can_write_project
@@ -17,6 +17,17 @@ router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 # 项目级需要加密存储的敏感字段
 _PROJECT_SENSITIVE_FIELDS = ['svn_password', 'wecom_webhook_url']
+
+
+def _ensure_gitlab_url_trusted(db: Session, gitlab_url) -> None:
+    """全局 Token 只允许请求系统配置的实例，保存时即拦截地址不一致的项目。"""
+    if not gitlab_url:
+        return
+    settings = db.query(Settings).first()
+    try:
+        global_gitlab_url(settings.global_gitlab_url if settings else None, gitlab_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 def _encrypt_project_sensitive(data: dict) -> None:
@@ -133,6 +144,8 @@ async def create_project(
 
     create_data = data.model_dump()
 
+    _ensure_gitlab_url_trusted(db, create_data.get("gitlab_url"))
+
     # 敏感字段加密存储
     _encrypt_project_sensitive(create_data)
 
@@ -215,6 +228,9 @@ async def update_project(
         raise HTTPException(status_code=403, detail="您没有权限修改此项目")
 
     update_data = data.model_dump(exclude_unset=True)
+
+    if "gitlab_url" in update_data:
+        _ensure_gitlab_url_trusted(db, update_data["gitlab_url"])
 
     # 敏感字段加密处理
     _encrypt_project_sensitive(update_data)
@@ -302,9 +318,10 @@ async def test_project_connection(
     if not token:
         return ApiResponse(success=False, message="全局 GitLab Token 未配置，请在系统设置中配置")
 
-    gitlab_url = project.gitlab_url or (settings.global_gitlab_url if settings else None)
-    if not gitlab_url:
-        return ApiResponse(success=False, message="未配置 GitLab URL")
+    try:
+        gitlab_url = global_gitlab_url(settings.global_gitlab_url, project.gitlab_url)
+    except ValueError as exc:
+        return ApiResponse(success=False, message=str(exc))
 
     try:
         client = GitLabClient(gitlab_url=gitlab_url, access_token=token)

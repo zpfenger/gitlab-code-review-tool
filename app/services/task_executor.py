@@ -12,6 +12,14 @@ from app.services.stats_generator import StatsGenerator
 from app.services.report_merger import ReportMerger
 from app.services.svn_uploader import SVNUploader
 from app.services.llm_usage import LLMResult, record_token_usage
+from app.models import Project
+from app.services.git_change_snapshot import GitChangeSnapshotService, business_today, day_bounds
+from sqlalchemy.orm import Session
+from contextlib import ExitStack
+
+
+# 取消后等待 Git 采集线程收尾的上限（秒）：超过则把收尾交给该线程自身
+CANCEL_WAIT_SECONDS = 5
 
 
 class TaskExecutor:
@@ -111,14 +119,49 @@ class TaskExecutor:
             "reports_generated": 0
         }
 
+        snapshot_scope = ExitStack()
+        self._daily_client = self.gitlab_client
         try:
             if target_date is None:
-                target_date = date.today() - timedelta(days=1)
+                target_date = business_today() - timedelta(days=1)
+            if isinstance(self.db, Session):
+                project = self.db.query(Project).filter_by(project_id=project_id).first()
+                if project is None:
+                    raise RuntimeError("未找到采集对应的本地项目")
+                snapshots = GitChangeSnapshotService(
+                    self.db, lambda p: self.gitlab_client, self.gitlab_client.gitlab_url,
+                )
+                opening = asyncio.create_task(asyncio.to_thread(
+                    snapshot_scope.enter_context, snapshots.open_project(project, target_date),
+                ))
+                try:
+                    self._daily_client = await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    # 采集线程仍持有会话：有限等待后交给它自己收尾，
+                    # 否则停机/取消会被最长 30 分钟的采集拖住。
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + CANCEL_WAIT_SECONDS
+                    while not opening.done() and loop.time() < deadline:
+                        try:
+                            await asyncio.wait(
+                                {opening}, timeout=max(0.05, deadline - loop.time())
+                            )
+                        except asyncio.CancelledError:
+                            continue
+                    if not opening.done():
+                        logger.warning(
+                            f"取消后等待 Git 采集超过 {CANCEL_WAIT_SECONDS}s，"
+                            f"采集结束后由后台线程释放: project={project_id}"
+                        )
+                        pending_scope = snapshot_scope
+                        snapshot_scope = None
+                        opening.add_done_callback(lambda _f: pending_scope.close())
+                    raise
 
             exclude_branches = exclude_branches or []
 
             # 获取分支列表（获取全部后过滤排除分支）
-            all_branches = self.gitlab_client.get_branches(project_id)
+            all_branches = self._daily_client.get_branches(project_id)
             branches = [
                 b for b in all_branches
                 if b.get('name', '') not in exclude_branches
@@ -131,9 +174,9 @@ class TaskExecutor:
             for branch_info in branches:
                 branch_name = branch_info.get('name', '')
                 # 获取提交列表
-                since_iso = datetime.combine(target_date, datetime.min.time()).isoformat() + 'Z'
-                until_iso = datetime.combine(target_date, datetime.max.time()).isoformat() + 'Z'
-                commits = self.gitlab_client.get_commits(
+                start, end = day_bounds(target_date)
+                since_iso, until_iso = start.isoformat(), end.isoformat()
+                commits = self._daily_client.get_commits(
                     project_id,
                     since=since_iso,
                     until=until_iso,
@@ -210,6 +253,9 @@ class TaskExecutor:
             return self._progress
 
         finally:
+            if snapshot_scope is not None:
+                snapshot_scope.close()
+            self._daily_client = self.gitlab_client
             self.is_running = False
 
     async def _process_author_commits(
@@ -230,7 +276,7 @@ class TaskExecutor:
         fail_count = 0
         for commit in commits:
             try:
-                diffs = self.gitlab_client.get_commit_diff(project_id, commit['id'])
+                diffs = getattr(self, '_daily_client', self.gitlab_client).get_commit_diff(project_id, commit['id'])
                 if diffs is None:
                     logger.warning(
                         f"提交 {commit['id'][:8]} get_commit_diff 返回 None, "
@@ -262,6 +308,16 @@ class TaskExecutor:
                 f"共 {total_commits} 个提交 (成功: {success_count}, 失败: {fail_count})"
             )
             return None
+
+        # GitLab 已标记的不完整 diff 不阻断审查，但要显式可见，避免误判为“无变更”
+        incomplete = getattr(getattr(self, '_daily_client', None), 'incomplete_commits', None) or {}
+        marked = [c.get('id') for c in commits if c.get('id') in incomplete]
+        if marked:
+            sample = ", ".join(sha[:8] for sha in marked[:5])
+            logger.warning(
+                f"审查输入含不完整 diff（GitLab 标记 {incomplete[marked[0]]}）: "
+                f"作者={author}, 分支={branch_name}, 提交数={len(marked)}, 示例={sample}"
+            )
 
         logger.info(
             f"作者 {author} 在分支 {branch_name} "

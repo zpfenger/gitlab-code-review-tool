@@ -9,6 +9,7 @@ from loguru import logger
 from app.database import SessionLocal
 from app.models.settings import Settings
 from app.security import security_service
+from app.services.gitlab_client import global_gitlab_url
 from app.services.webhook_worker import handle_merge_request_event, handle_push_event
 
 router = APIRouter(tags=["webhook"])
@@ -37,6 +38,8 @@ async def handle_webhook(request: Request):
                 {"message": "Webhook 审查未启用"},
                 status_code=200,
             )
+        configured_url = settings.global_gitlab_url
+        saved_token = settings.global_gitlab_token
     finally:
         db.close()
 
@@ -50,31 +53,29 @@ async def handle_webhook(request: Request):
                 gitlab_url = f"{parsed.scheme}://{parsed.netloc}/"
             except Exception:
                 pass
-    if not gitlab_url:
-        # 降级使用全局配置
-        db = SessionLocal()
-        try:
-            settings = db.query(Settings).first()
-            gitlab_url = settings.global_gitlab_url if settings else ""
-        finally:
-            db.close()
+    gitlab_url = gitlab_url or configured_url
 
     if not gitlab_url:
         return JSONResponse({"error": "Missing GitLab URL"}, status_code=400)
 
+    # 目标地址必须落在系统配置的实例内：既防全局 Token 外发，也避免该端点被用作出站跳板。
+    try:
+        configured = urlparse(configured_url or "")
+        if gitlab_url != configured_url and configured.scheme and configured.netloc:
+            # homepage / X-Gitlab-Instance 可能只给 origin，API 基路径仍以系统配置为准。
+            global_gitlab_url(f"{configured.scheme}://{configured.netloc}", gitlab_url)
+            gitlab_url = configured_url
+        gitlab_url = global_gitlab_url(configured_url, gitlab_url)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
     # 提取 Token：优先请求头 > 全局配置
     gitlab_token = request.headers.get("X-Gitlab-Token", "")
-    if not gitlab_token:
-        db = SessionLocal()
+    if not gitlab_token and saved_token:
         try:
-            settings = db.query(Settings).first()
-            if settings and settings.global_gitlab_token:
-                try:
-                    gitlab_token = security_service.decrypt(settings.global_gitlab_token)
-                except Exception:
-                    logger.warning("全局 GitLab Token 解密失败")
-        finally:
-            db.close()
+            gitlab_token = security_service.decrypt(saved_token)
+        except Exception:
+            logger.warning("全局 GitLab Token 解密失败")
 
     if not gitlab_token:
         return JSONResponse({"error": "全局 GitLab Token 未配置"}, status_code=400)

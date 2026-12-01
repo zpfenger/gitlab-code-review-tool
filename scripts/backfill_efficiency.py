@@ -22,6 +22,9 @@ from app.services.efficiency_aggregator import EfficiencyAggregator
 from app.services.gitlab_client import GitLabClient
 
 
+from app.services.git_change_snapshot import business_today
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="回填人员能效历史数据"
@@ -33,7 +36,7 @@ def main():
     args = parser.parse_args()
 
     if args.days:
-        end = date.today() - timedelta(days=1)
+        end = business_today() - timedelta(days=1)
         start = end - timedelta(days=args.days - 1)
     else:
         if not args.start or not args.end:
@@ -73,6 +76,8 @@ def main():
             "api_key": (security_service.decrypt(settings.llm_api_key)
                         if settings.llm_api_key else ""),
             "model": settings.llm_model,
+            "max_tokens": settings.llm_max_tokens or 4096,
+            "enable_thinking": bool(settings.llm_enable_thinking),
             "timeout": settings.llm_timeout,
             "max_retries": settings.llm_max_retries,
             "retry_delay": settings.llm_retry_delay,
@@ -83,6 +88,8 @@ def main():
         aggregator = EfficiencyAggregator(
             db=db, gitlab_client_factory=_factory,
             llm_config=llm_cfg, top_n=top_n,
+            custom_prompt_template=settings.efficiency_prompt_template,
+            excluded_emails=settings.excluded_emails_list,
             score_samples=int(settings.efficiency_score_samples or 1),
         )
 

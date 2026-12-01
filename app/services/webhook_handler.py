@@ -78,7 +78,7 @@ class MergeRequestHandler:
                 f"api/v4/projects/{self.project_id}/merge_requests/{self.merge_request_iid}/changes?access_raw_diffs=true",
             )
             resp = requests.get(
-                url, headers={"Private-Token": self.gitlab_token}, verify=False
+                url, headers={"Private-Token": self.gitlab_token}, allow_redirects=False
             )
             if resp.status_code == 200:
                 changes = resp.json().get("changes", [])
@@ -102,7 +102,7 @@ class MergeRequestHandler:
             f"api/v4/projects/{self.project_id}/merge_requests/{self.merge_request_iid}/commits",
         )
         resp = requests.get(
-            url, headers={"Private-Token": self.gitlab_token}, verify=False
+            url, headers={"Private-Token": self.gitlab_token}, allow_redirects=False
         )
         if resp.status_code == 200:
             return resp.json()
@@ -121,7 +121,7 @@ class MergeRequestHandler:
                 "Content-Type": "application/json",
             },
             json={"body": review_result},
-            verify=False,
+            allow_redirects=False,
         )
         if resp.status_code == 201:
             logger.info("MR note 添加成功")
@@ -134,13 +134,14 @@ class MergeRequestHandler:
             f"api/v4/projects/{self.project_id}/protected_branches",
         )
         resp = requests.get(
-            url, headers={"Private-Token": self.gitlab_token}, verify=False
+            url, headers={"Private-Token": self.gitlab_token}, allow_redirects=False
         )
         if resp.status_code == 200:
             target_branch = self.webhook_data["object_attributes"]["target_branch"]
             return any(
                 fnmatch.fnmatch(target_branch, item["name"]) for item in resp.json()
             )
+        logger.warning(f"获取受保护分支失败: {resp.status_code} {url}")
         return False
 
 
@@ -200,7 +201,7 @@ class PushHandler:
     def _repository_compare(self, before: str, after: str) -> list:
         url = f"{urljoin(f'{self.gitlab_url}/', f'api/v4/projects/{self.project_id}/repository/compare')}?from={before}&to={after}"
         resp = requests.get(
-            url, headers={"Private-Token": self.gitlab_token}, verify=False
+            url, headers={"Private-Token": self.gitlab_token}, allow_redirects=False
         )
         if resp.status_code == 200:
             return resp.json().get("diffs", [])
@@ -213,7 +214,7 @@ class PushHandler:
             f"api/v4/projects/{self.project_id}/repository/commits/{commit_sha}/diff",
         )
         resp = requests.get(
-            url, headers={"Private-Token": self.gitlab_token}, verify=False
+            url, headers={"Private-Token": self.gitlab_token}, allow_redirects=False
         )
         if resp.status_code == 200:
             return resp.json()
@@ -237,7 +238,7 @@ class PushHandler:
                 "Content-Type": "application/json",
             },
             json={"note": message},
-            verify=False,
+            allow_redirects=False,
         )
         if resp.status_code == 201:
             logger.info("Push comment 添加成功")

@@ -27,6 +27,8 @@ from app.models import User, Project, Settings, TaskLog
 from sqlalchemy.orm import joinedload
 from app.services.scheduler import ReviewScheduler, run_monthly_efficiency_aggregation
 from app.services.task_executor import TaskExecutor
+from app.services.git_snapshot_jobs import register_git_snapshot_jobs
+from app.services.git_change_snapshot import business_today
 from app.core.permissions import is_self_identity, should_limit_to_self_for_project
 
 # Import API routers
@@ -77,6 +79,8 @@ async def lifespan(app: FastAPI):
         settings = db.query(Settings).first()
         if settings and settings.scheduler_enabled:
             import json
+
+            register_git_snapshot_jobs(scheduler, settings)
 
             # 注册每日任务
             if settings.daily_enabled and settings.daily_schedule_times:
@@ -871,10 +875,23 @@ def run_scheduled_task(task_type: str = 'daily'):
         else:
             review_days = settings.daily_review_days or 1
 
-        from app.services.gitlab_client import GitLabClient, GitLabAuthError
+        from app.services.gitlab_client import GitLabClient, GitLabAuthError, global_gitlab_url
         from app.services.code_reviewer import CodeReviewer
         from app.services.stats_generator import StatsGenerator
         from app.services.report_merger import ReportMerger
+
+        # 已完成项目先审查，慢项目的等待不阻塞已有完整输入的日报。
+        from app.models.git_change_snapshot import GitChangeSnapshot
+        from app.services.git_change_snapshot import FORMAT_VERSION
+        from datetime import timedelta
+        source_url = (settings.global_gitlab_url or "").strip().rstrip("/")
+        project_sources = {p.id: (source_url, p.project_id) for p in projects_list}
+        ready_ids = {row.project_id for row in db.query(GitChangeSnapshot.project_id,
+                     GitChangeSnapshot.source_url, GitChangeSnapshot.gitlab_project_id).filter_by(
+            stat_date=business_today() - timedelta(days=1), status="complete",
+            format_version=FORMAT_VERSION,
+        ).all() if project_sources.get(row.project_id) == (row.source_url, row.gitlab_project_id)}
+        projects_list.sort(key=lambda p: p.id not in ready_ids)
 
         for project in projects_list:
             # 创建 TaskLog 记录
@@ -907,16 +924,9 @@ def run_scheduled_task(task_type: str = 'daily'):
                     db.commit()
                     continue
 
-                if not settings.global_gitlab_url:
-                    logger.warning("GitLab URL 未配置，跳过")
-                    task_log.status = "failed"
-                    task_log.error_message = "GitLab URL 未配置"
-                    task_log.end_time = datetime.now()
-                    db.commit()
-                    continue
-
+                gitlab_url = global_gitlab_url(settings.global_gitlab_url, project.gitlab_url)
                 gitlab_client = GitLabClient(
-                    gitlab_url=settings.global_gitlab_url,
+                    gitlab_url=gitlab_url,
                     access_token=token
                 )
 
@@ -975,7 +985,7 @@ def run_scheduled_task(task_type: str = 'daily'):
 
                 # 按天数范围循环审查，每天生成独立报告
                 from datetime import date, timedelta
-                today = date.today()
+                today = business_today()
                 start_date = today - timedelta(days=review_days)
                 end_date = today - timedelta(days=1)
 
@@ -989,6 +999,8 @@ def run_scheduled_task(task_type: str = 'daily'):
                         target_date=target_date,
                         prompt_template=settings.review_prompt_template
                     ))
+                    if result.get("status") == "failed":
+                        raise RuntimeError(result.get("error") or "Git 数据或日报任务失败")
                     # 更新 TaskLog 进度
                     task_log.branches_processed = (task_log.branches_processed or 0) + (result.get("branches_processed") or 0)
                     task_log.commits_processed = (task_log.commits_processed or 0) + (result.get("commits_processed") or 0)
@@ -1066,7 +1078,7 @@ def run_daily_efficiency_aggregation():
             logger.info("日常能效聚合已禁用，跳过")
             return
 
-        target_date = date.today() - timedelta(days=1)
+        target_date = business_today() - timedelta(days=1)
 
         def _client_factory(proj):
             """使用全局 Token 构造 GitLabClient"""
@@ -1119,7 +1131,7 @@ def run_monthly_efficiency_aggregation():
     from app.security import security_service
     from app.services.efficiency_monthly_aggregator import EfficiencyMonthlyAggregator
 
-    today = date.today()
+    today = business_today()
     # 计算上月
     if today.month == 1:
         year = today.year - 1

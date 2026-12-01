@@ -167,12 +167,13 @@ async def _run_review_task(
     global _task_progress
 
     from loguru import logger
-    from app.services.gitlab_client import GitLabClient, GitLabAuthError
+    from app.services.gitlab_client import GitLabClient, GitLabAuthError, global_gitlab_url
     from app.services.code_reviewer import CodeReviewer
     from app.services.stats_generator import StatsGenerator
     from app.services.report_merger import ReportMerger
     from app.services.svn_uploader import SVNUploader
     from app.services.task_executor import TaskExecutor
+    from app.services.git_change_snapshot import business_today
     from pathlib import Path
     import asyncio
 
@@ -255,15 +256,7 @@ async def _run_review_task(
                     db.commit()
                     continue
 
-                gitlab_url = project.gitlab_url or settings.global_gitlab_url
-                if not gitlab_url:
-                    logger.warning(f"项目 {project.name} GitLab URL 未配置，跳过")
-                    task_log.status = "failed"
-                    task_log.error_message = "GitLab URL 未配置"
-                    task_log.end_time = datetime.now()
-                    db.commit()
-                    continue
-
+                gitlab_url = global_gitlab_url(settings.global_gitlab_url, project.gitlab_url)
                 gitlab_client = GitLabClient(
                     gitlab_url=gitlab_url,
                     access_token=token
@@ -319,7 +312,7 @@ async def _run_review_task(
                         ]
 
                 # 按天数范围循环审查
-                today = date.today()
+                today = business_today()
                 start_date = today - timedelta(days=review_days)
                 end_date = today - timedelta(days=1)
 
@@ -347,6 +340,8 @@ async def _run_review_task(
                         prompt_template=settings.review_prompt_template
                     )
 
+                    if result.get("status") == "failed":
+                        raise RuntimeError(result.get("error") or "Git 数据或日报任务失败")
                     # 更新 TaskLog 进度
                     task_log.branches_processed = (task_log.branches_processed or 0) + (result.get("branches_processed") or 0)
                     task_log.commits_processed = (task_log.commits_processed or 0) + (result.get("commits_processed") or 0)
