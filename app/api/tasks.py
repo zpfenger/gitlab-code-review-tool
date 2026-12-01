@@ -276,6 +276,8 @@ async def _run_review_task(
                     timeout=settings.llm_timeout or 120,
                     max_retries=settings.llm_max_retries or 3,
                     retry_delay=settings.llm_retry_delay or 5,
+                    max_tokens=settings.llm_max_tokens or 4096,
+                    enable_thinking=bool(settings.llm_enable_thinking),
                 )
 
                 # 配置 SVN 上传器（可选）

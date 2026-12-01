@@ -5,6 +5,7 @@ from typing import List, Dict, Optional, Any
 import httpx
 from loguru import logger
 
+from app.services.llm_payload import build_thinking
 from app.services.llm_usage import LLMResult, parse_usage
 
 
@@ -46,7 +47,9 @@ class CodeReviewer:
         model: str,
         timeout: int = 120,
         max_retries: int = 3,
-        retry_delay: int = 5
+        retry_delay: int = 5,
+        max_tokens: int = 4096,
+        enable_thinking: bool = False
     ):
         """
         初始化代码审查服务
@@ -58,6 +61,8 @@ class CodeReviewer:
             timeout: 超时时间（秒）
             max_retries: 最大重试次数
             retry_delay: 重试延迟（秒）
+            max_tokens: 单次响应最大 token 数
+            enable_thinking: 是否启用深度思考（思考模型默认开启，耗时会翻倍）
         """
         self.api_url = api_url
         self.api_key = api_key
@@ -65,6 +70,8 @@ class CodeReviewer:
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_delay = retry_delay
+        self.max_tokens = max_tokens
+        self.enable_thinking = enable_thinking
 
         # 创建异步 HTTP 客户端
         self.client = httpx.AsyncClient(
@@ -132,17 +139,20 @@ class CodeReviewer:
             })
         messages.append({"role": "user", "content": user_message})
 
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.7,
+            "max_tokens": self.max_tokens,
+            **build_thinking(self.api_url, self.enable_thinking),
+        }
+
         # 带重试的 API 调用
         for attempt in range(self.max_retries):
             try:
                 response = await self.client.post(
                     self.api_url,
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "temperature": 0.7,
-                        "max_tokens": 4096
-                    }
+                    json=payload
                 )
                 response.raise_for_status()
 
@@ -158,7 +168,11 @@ class CodeReviewer:
                     return None
 
             except httpx.TimeoutException as e:
-                logger.warning(f"API 请求超时 (尝试 {attempt + 1}/{self.max_retries}): {e}")
+                logger.warning(
+                    f"API 请求超时 (尝试 {attempt + 1}/{self.max_retries}, "
+                    f"超时上限 {self.timeout}s, 输入 {len(user_message)} 字符, "
+                    f"thinking={'on' if self.enable_thinking else 'off'}): {e}"
+                )
                 if attempt < self.max_retries - 1:
                     await asyncio.sleep(self.retry_delay)
                 else:
@@ -166,7 +180,12 @@ class CodeReviewer:
                     return None
 
             except httpx.HTTPStatusError as e:
-                logger.error(f"API 请求失败: {e.response.status_code} - {e}")
+                detail = ""
+                try:
+                    detail = (e.response.json().get("error") or {}).get("message", "")
+                except Exception:
+                    detail = (e.response.text or "")[:300]
+                logger.error(f"API 请求失败: {e.response.status_code} - {detail or e}")
                 return None
 
             except Exception as e:

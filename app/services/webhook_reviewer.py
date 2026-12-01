@@ -5,6 +5,7 @@ from typing import List, Dict, Optional
 import httpx
 from loguru import logger
 
+from app.services.llm_payload import build_thinking
 from app.services.llm_usage import LLMResult, parse_usage
 from app.services.truncate_utils import truncate_text
 
@@ -73,6 +74,7 @@ class WebhookReviewer:
         review_style: str = "professional",
         review_max_tokens: int = 10000,
         custom_prompt: Optional[str] = None,
+        enable_thinking: bool = False,
     ):
         self.api_url = api_url
         self.api_key = api_key
@@ -84,6 +86,7 @@ class WebhookReviewer:
         self.retry_delay = retry_delay
         self.review_style = review_style
         self.review_max_tokens = review_max_tokens
+        self.enable_thinking = enable_thinking
         self.system_prompt = _build_system_prompt(review_style, custom_prompt)
 
     def review_and_strip_code(self, changes_text: str, commits_text: str = "") -> LLMResult:
@@ -132,6 +135,7 @@ class WebhookReviewer:
                             "messages": messages,
                             "temperature": self.temperature,
                             "max_tokens": self.max_tokens,
+                            **build_thinking(self.api_url, self.enable_thinking),
                         },
                     )
                     response.raise_for_status()
@@ -150,7 +154,8 @@ class WebhookReviewer:
 
             except httpx.TimeoutException:
                 logger.warning(
-                    f"LLM 请求超时 (尝试 {attempt + 1}/{self.max_retries})"
+                    f"LLM 请求超时 (尝试 {attempt + 1}/{self.max_retries}, "
+                    f"超时上限 {self.timeout}s, 输入 {len(messages[-1]['content'])} 字符)"
                 )
                 if attempt < self.max_retries - 1:
                     time.sleep(self.retry_delay)

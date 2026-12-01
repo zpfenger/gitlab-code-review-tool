@@ -17,6 +17,7 @@ class SettingsBase(BaseModel):
     llm_timeout: int = Field(default=120, ge=10, le=600)
     llm_max_retries: int = Field(default=3, ge=0, le=10)
     llm_retry_delay: int = Field(default=5, ge=1, le=60)
+    llm_enable_thinking: bool = False
     review_prompt_template: Optional[str] = None
     weekly_review_prompt: Optional[str] = None
     stats_prompt: Optional[str] = None
@@ -173,6 +174,7 @@ class SettingsUpdate(BaseModel):
     llm_timeout: Optional[int] = None
     llm_max_retries: Optional[int] = None
     llm_retry_delay: Optional[int] = None
+    llm_enable_thinking: Optional[bool] = None
     review_prompt_template: Optional[str] = None
     weekly_review_prompt: Optional[str] = None
     stats_prompt: Optional[str] = None

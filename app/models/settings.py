@@ -20,6 +20,8 @@ class Settings(BaseModel):
     llm_timeout = Column(Integer, default=240, comment="LLM 调用超时时间（秒）")
     llm_max_retries = Column(Integer, default=5, comment="最大重试次数")
     llm_retry_delay = Column(Integer, default=60, comment="重试间隔（秒）")
+    llm_enable_thinking = Column(Boolean, default=False,
+                                 comment="是否启用深度思考（doubao-seed-2-1 等思考模型默认开启，耗时会翻倍）")
 
     # 提示词配置
     review_prompt_template = Column(Text, nullable=True, comment="代码审查提示词模板")

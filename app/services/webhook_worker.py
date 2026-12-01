@@ -44,6 +44,7 @@ def _build_reviewer(settings: Settings) -> WebhookReviewer:
         review_style=settings.review_style or "professional",
         review_max_tokens=settings.review_max_tokens or 10000,
         custom_prompt=settings.webhook_review_prompt,
+        enable_thinking=bool(settings.llm_enable_thinking),
     )
 
 

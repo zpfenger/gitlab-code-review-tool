@@ -80,7 +80,8 @@
                 <div class="form-group">
                     <label for="llm_max_tokens" class="form-label">最大 Token</label>
                     <input type="number" class="form-input" id="llm_max_tokens" name="llm_max_tokens"
-                           value="{{ settings.llm_max_tokens or 4096 }}">
+                           value="{{ settings.llm_max_tokens or 4096 }}" min="1" max="262144">
+                    <small class="text-muted">单次回答上限。doubao-seed-2-1-lite 最大 256K，报告类任务 8K~16K 足够</small>
                 </div>
                 <div class="form-group">
                     <label for="llm_temperature" class="form-label">Temperature</label>
@@ -106,6 +107,15 @@
                     <input type="number" class="form-input" id="llm_retry_delay" name="llm_retry_delay"
                            value="{{ settings.llm_retry_delay or 5 }}" min="1" max="60">
                 </div>
+            </div>
+
+            <div class="form-group">
+                <label for="llm_enable_thinking" class="form-label">深度思考</label>
+                <select class="form-input" id="llm_enable_thinking" name="llm_enable_thinking">
+                    <option value="false" {% if not settings.llm_enable_thinking %}selected{% endif %}>关闭（推荐，响应快）</option>
+                    <option value="true" {% if settings.llm_enable_thinking %}selected{% endif %}>开启（推理更充分，单次耗时约 2-3 倍）</option>
+                </select>
+                <small class="text-muted">doubao-seed-2-1 等思考模型默认开启思考，开启后长 diff 极易顶穿超时上限</small>
             </div>
 
             <div class="form-group">
@@ -556,6 +566,7 @@ document.getElementById('settingsForm').addEventListener('submit', async functio
         llm_timeout: parseInt(formData.get('llm_timeout')) || 120,
         llm_max_retries: parseInt(formData.get('llm_max_retries')) || 3,
         llm_retry_delay: parseInt(formData.get('llm_retry_delay')) || 5,
+        llm_enable_thinking: formData.get('llm_enable_thinking') === 'true',
         review_prompt_template: formData.get('review_prompt_template'),
         global_svn_url: formData.get('global_svn_url') || null,
         global_svn_username: formData.get('global_svn_username') || null,

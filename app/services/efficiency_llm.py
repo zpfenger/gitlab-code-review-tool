@@ -14,6 +14,7 @@ from typing import List, Optional, Dict, Any, cast
 import httpx
 from loguru import logger
 
+from app.services.llm_payload import build_thinking
 from app.services.truncate_utils import truncate_text, truncate_diffs_by_files
 from app.services.efficiency_prompt_template import (
     EFFICIENCY_STANDARD_TEMPLATE,
@@ -253,6 +254,7 @@ def call_llm(
     retry_delay: int = 10,
     review_max_tokens: int = 10000,
     custom_prompt_template: Optional[str] = None,
+    enable_thinking: bool = False,
 ) -> Optional[LLMResult]:
     """同步调用 LLM，返回原始 markdown 文本和 usage；失败返回 None
 
@@ -293,6 +295,7 @@ def call_llm(
                         "messages": messages,
                         "temperature": temperature,
                         "max_tokens": max_tokens,
+                        **build_thinking(api_url, enable_thinking),
                     },
                 )
                 resp.raise_for_status()
@@ -306,7 +309,11 @@ def call_llm(
                 logger.warning("LLM 返回空内容")
                 return None
         except httpx.TimeoutException:
-            logger.warning(f"LLM 请求超时 (尝试 {attempt + 1}/{max_retries})")
+            logger.warning(
+                f"LLM 请求超时 (尝试 {attempt + 1}/{max_retries}, "
+                f"超时上限 {timeout}s, 输入 {len(diffs_text)} 字符, "
+                f"thinking={'on' if enable_thinking else 'off'})"
+            )
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
         except httpx.HTTPStatusError as e:
@@ -384,6 +391,8 @@ def parse_with_llm(
                     ],
                     "temperature": 0.0,
                     "max_tokens": 1000,
+                    # 解析任务无需思考，强制关闭以降低耗时
+                    **build_thinking(api_url, False),
                 },
             )
             resp.raise_for_status()
@@ -653,6 +662,7 @@ def call_monthly_llm(
     max_retries: int = 3,
     retry_delay: int = 10,
     custom_prompt_template: Optional[str] = None,
+    enable_thinking: bool = False,
 ) -> Optional[str]:
     """同步调用 LLM 生成月度总结，返回原始 markdown 文本
 
@@ -689,6 +699,7 @@ def call_monthly_llm(
                         "messages": messages,
                         "temperature": temperature,
                         "max_tokens": max_tokens,
+                        **build_thinking(api_url, enable_thinking),
                     },
                 )
                 resp.raise_for_status()
@@ -701,7 +712,10 @@ def call_monthly_llm(
                 logger.warning("月度 LLM 返回空内容")
                 return None
         except httpx.TimeoutException:
-            logger.warning(f"月度 LLM 请求超时 (尝试 {attempt + 1}/{max_retries})")
+            logger.warning(
+                f"月度 LLM 请求超时 (尝试 {attempt + 1}/{max_retries}, "
+                f"超时上限 {timeout}s, thinking={'on' if enable_thinking else 'off'})"
+            )
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
         except httpx.HTTPStatusError as e:

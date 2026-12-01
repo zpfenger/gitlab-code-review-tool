@@ -927,6 +927,8 @@ def run_scheduled_task(task_type: str = 'daily'):
                     timeout=settings.llm_timeout,
                     max_retries=settings.llm_max_retries,
                     retry_delay=settings.llm_retry_delay,
+                    max_tokens=settings.llm_max_tokens or 4096,
+                    enable_thinking=bool(settings.llm_enable_thinking),
                 )
 
                 stats_gen = StatsGenerator()
@@ -1085,6 +1087,8 @@ def run_daily_efficiency_aggregation():
             "timeout": settings.llm_timeout,
             "max_retries": settings.llm_max_retries,
             "retry_delay": settings.llm_retry_delay,
+            "max_tokens": settings.llm_max_tokens or 4096,
+            "enable_thinking": bool(settings.llm_enable_thinking),
             "review_max_tokens": settings.review_max_tokens or 10000,
         }
 
@@ -1153,6 +1157,8 @@ def run_monthly_efficiency_aggregation():
             "timeout": settings.llm_timeout,
             "max_retries": settings.llm_max_retries,
             "retry_delay": settings.llm_retry_delay,
+            "max_tokens": settings.llm_max_tokens or 4096,
+            "enable_thinking": bool(settings.llm_enable_thinking),
             "review_max_tokens": settings.review_max_tokens or 10000,
         }
         top_n = settings.efficiency_work_summary_top_n or 5

@@ -209,6 +209,7 @@ class EfficiencyAggregator:
             max_retries=self.llm_config.get("max_retries", 3),
             retry_delay=self.llm_config.get("retry_delay", 10),
             review_max_tokens=self.llm_config.get("review_max_tokens", 10000),
+            enable_thinking=self.llm_config.get("enable_thinking", False),
             custom_prompt_template=self.custom_prompt_template,
         )
 

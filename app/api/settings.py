@@ -12,6 +12,7 @@ from app.models.settings import Settings
 from app.schemas.settings import SettingsUpdate, SettingsResponse, GitlabTestRequest
 from app.schemas.response import ApiResponse
 from app.services.gitlab_client import GitLabClient
+from app.services.llm_payload import build_thinking
 from app.services.svn_uploader import SVNUploader
 from app.security import security_service
 from app.api.deps import require_system_admin
@@ -294,6 +295,8 @@ async def test_llm_connection(
                     "model": model,
                     "messages": [{"role": "user", "content": "Hi"}],
                     "max_tokens": 5,
+                    # 连通性探测关闭深度思考，避免思考模型把 30s 探测拖超时
+                    **build_thinking(api_url, False),
                 },
             )
             resp.raise_for_status()
