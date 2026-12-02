@@ -13,7 +13,9 @@ from app.services.report_merger import ReportMerger
 from app.services.svn_uploader import SVNUploader
 from app.services.llm_usage import LLMResult, record_token_usage
 from app.models import Project
-from app.services.git_change_snapshot import GitChangeSnapshotService, business_today, day_bounds
+from app.services.git_change_snapshot import (
+    GitChangeSnapshotService, GitProjectUnavailable, business_today, day_bounds,
+)
 from sqlalchemy.orm import Session
 from contextlib import ExitStack
 
@@ -157,6 +159,13 @@ class TaskExecutor:
                         snapshot_scope = None
                         opening.add_done_callback(lambda _f: pending_scope.close())
                     raise
+                except GitProjectUnavailable as exc:
+                    # 项目已删除/无权限：当日无数据可审，跳过而不是让整条任务失败
+                    logger.warning(f"跳过不可访问项目 {project_name}({project_id}): {exc}")
+                    self._progress["status"] = "skipped"
+                    self._progress["error"] = str(exc)
+                    self._progress["end_time"] = datetime.now().isoformat()
+                    return self._progress
 
             exclude_branches = exclude_branches or []
 

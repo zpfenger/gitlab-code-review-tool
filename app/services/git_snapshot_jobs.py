@@ -8,7 +8,7 @@ from loguru import logger
 from app.database import SessionLocal
 from app.models import Project, Settings
 from app.security import security_service
-from app.services.git_change_snapshot import GitChangeSnapshotService, business_today
+from app.services.git_change_snapshot import GitChangeSnapshotService, GitProjectUnavailable, business_today
 from app.services.gitlab_client import GitLabClient, global_gitlab_url
 
 
@@ -53,12 +53,17 @@ def collect_git_snapshots(target_date=None, session_factory=SessionLocal, client
                 return None
             project_source = global_gitlab_url(source_url, project.gitlab_url)
             service = GitChangeSnapshotService(db, client_factory, project_source)
-            with service.open_project(project, target_date) as client:
-                return client.cache_hit, len(client.payload["commits"])
+            try:
+                with service.open_project(project, target_date) as client:
+                    return client.cache_hit, len(client.payload["commits"])
+            except GitProjectUnavailable:
+                # 项目已删除/无权限：不是本次采集故障，单独计数
+                return "unavailable"
 
     summary = {"target_date": target_date.isoformat(), "projects_total": len(project_ids),
                "projects_success": 0, "projects_failed": 0, "projects_skipped": 0,
-               "projects_collected": 0, "projects_reused": 0, "commits_total": 0}
+               "projects_unavailable": 0, "projects_collected": 0, "projects_reused": 0,
+               "commits_total": 0}
     logger.info(f"Git 快照预采集开始 date={target_date}, projects={len(project_ids)}, workers={workers}")
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="git-snapshot") as pool:
         futures = {pool.submit(collect_one, pid): pid for pid in project_ids}
@@ -67,6 +72,9 @@ def collect_git_snapshots(target_date=None, session_factory=SessionLocal, client
                 result = future.result()
                 if result is None:
                     summary["projects_skipped"] += 1
+                    continue
+                if result == "unavailable":
+                    summary["projects_unavailable"] += 1
                     continue
                 cache_hit, commits = result
                 summary["projects_success"] += 1

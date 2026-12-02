@@ -20,6 +20,14 @@ _locks = {}
 _pins = {}
 
 
+class GitProjectUnavailable(RuntimeError):
+    """项目在当前 GitLab 实例不可访问（已删除/无权限），当日应按无数据处理。
+
+    与网络/接口故障区分开：这类项目再重试也不会成功，不应阻塞其他项目和
+    全公司能效，但必须留下告警让管理员修正项目配置。
+    """
+
+
 def business_today():
     return datetime.now(SHANGHAI).date()
 
@@ -148,6 +156,16 @@ class GitChangeSnapshotService:
                                f"project={project.id}, date={target_date}, "
                                f"commits={len(incomplete)}, shas={sample}")
             return SnapshotGitLabClient(payload)
+        except GitProjectUnavailable as exc:
+            db.rollback()
+            row.status = "unavailable"
+            row.error = str(exc)
+            row.completed_at = datetime.now(timezone.utc)
+            db.commit()
+            logger.warning(
+                f"Git 快照跳过不可访问项目: project={project.id}, date={target_date}, {exc}"
+            )
+            raise
         except Exception as exc:
             db.rollback()
             row.status = "failed"
@@ -159,7 +177,16 @@ class GitChangeSnapshotService:
     def _collect(self, project, target_date):
         client = self.client_factory(project)
         start, end = day_bounds(target_date)
-        branches = client.get_branches(project.project_id, strict=True)
+        try:
+            branches = client.get_branches(project.project_id, strict=True)
+        except Exception as exc:
+            # 403/404 说明项目本身已不可访问（删除、转移或 Token 无权限），
+            # 与网络抖动不同，重试不会成功，按"当日无数据"处理。
+            if getattr(exc, "response_code", None) in (403, 404):
+                raise GitProjectUnavailable(
+                    f"项目 {project.name}(GitLab ID {project.project_id}) 在 GitLab 不可访问"
+                ) from exc
+            raise
         if branches is None:
             raise RuntimeError("Git 分支采集返回无效结果")
         payload = {"timezone": "Asia/Shanghai", "since": start.isoformat(), "until": end.isoformat(),

@@ -1001,6 +1001,10 @@ def run_scheduled_task(task_type: str = 'daily'):
                     ))
                     if result.get("status") == "failed":
                         raise RuntimeError(result.get("error") or "Git 数据或日报任务失败")
+                    if result.get("status") == "skipped":
+                        logger.warning(f"项目 {project.name} 跳过审查: {result.get('error')}")
+                        task_log.error_message = result.get("error")
+                        db.commit()
                     # 更新 TaskLog 进度
                     task_log.branches_processed = (task_log.branches_processed or 0) + (result.get("branches_processed") or 0)
                     task_log.commits_processed = (task_log.commits_processed or 0) + (result.get("commits_processed") or 0)

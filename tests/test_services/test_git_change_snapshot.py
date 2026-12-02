@@ -141,3 +141,23 @@ def test_snapshot_storage_does_not_commit_callers_pending_changes(db_session, db
         pass
     with Session(db_engine) as independent:
         assert independent.get(Project, project.id).name == "demo"
+
+
+def test_unavailable_project_is_marked_not_failed(db_session, project):
+    """项目被删除/无权限时标记 unavailable；不能当成采集故障。"""
+    from app.models import GitChangeSnapshot
+    from app.services.git_change_snapshot import GitProjectUnavailable
+
+    class Gone(Exception):
+        response_code = 404
+
+    fake = FakeGitLab()
+    fake.get_branches = lambda *a, **kw: (_ for _ in ()).throw(Gone("404 Project Not Found"))
+    snapshots = service(db_session, fake)
+    with pytest.raises(GitProjectUnavailable):
+        with snapshots.open_project(project, date(2026, 11, 30)):
+            pass
+
+    row = db_session.query(GitChangeSnapshot).one()
+    assert row.status == "unavailable"
+    assert "不可访问" in row.error

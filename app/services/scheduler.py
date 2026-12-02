@@ -257,6 +257,9 @@ class ReviewScheduler:
             是否成功移除
         """
         if self.scheduler:
+            if not self.scheduler.get_job(job_id):
+                # 未注册过属于正常情况（首次启动、开关关闭），不作为错误
+                return False
             try:
                 self.scheduler.remove_job(job_id)
                 logger.info(f"任务 {job_id} 已移除")

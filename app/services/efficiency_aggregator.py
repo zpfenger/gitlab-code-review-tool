@@ -13,7 +13,7 @@ import json
 from contextlib import ExitStack
 from app.models.settings import Settings
 from app.services.gitlab_client import global_gitlab_url
-from app.services.git_change_snapshot import GitChangeSnapshotService, day_bounds
+from app.services.git_change_snapshot import GitChangeSnapshotService, GitProjectUnavailable, day_bounds
 from datetime import date, datetime
 from typing import Callable, Dict, Optional, Set, Any
 
@@ -68,11 +68,22 @@ class EfficiencyAggregator:
         global_seen_sha: Set[str] = set()
 
         with ExitStack() as scope:
-            # 全部输入完整后才写分析结果，禁止缺少项目的部分全员评分。
-            clients = [(project, scope.enter_context(GitChangeSnapshotService(
-                self.db, self.gitlab_client_factory,
-                global_gitlab_url(settings.global_gitlab_url, project.gitlab_url) if settings else project.gitlab_url,
-            ).open_project(project, target_date))) for project in projects]
+            # 网络/接口失败仍整批失败（数据不完整时全公司评分不可信）；
+            # 项目已被删除或无权限则按"当日无数据"跳过，避免拖垮全员能效。
+            clients = []
+            skipped_projects = []
+            for project in projects:
+                service = GitChangeSnapshotService(
+                    self.db, self.gitlab_client_factory,
+                    global_gitlab_url(settings.global_gitlab_url, project.gitlab_url) if settings else project.gitlab_url,
+                )
+                try:
+                    client = scope.enter_context(service.open_project(project, target_date))
+                except GitProjectUnavailable as exc:
+                    skipped_projects.append(project.name)
+                    logger.warning(f"项目 {project.name} 不可访问，跳过能效聚合: {exc}")
+                    continue
+                clients.append((project, client))
             for project, client in clients:
                 self._collect_project(project, client, target_date, per_author, global_seen_sha)
 
@@ -90,6 +101,8 @@ class EfficiencyAggregator:
 
             result = {"target_date": target_date.isoformat(), "authors_total": len(per_author),
                       "authors_success": success, "authors_failed": failed}
+            if skipped_projects:
+                result["projects_skipped"] = skipped_projects
             logger.info(f"人员能效聚合完成: {result}")
             return result
 

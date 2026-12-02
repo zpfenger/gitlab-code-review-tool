@@ -221,3 +221,54 @@ async def test_cancel_returns_when_collection_exceeds_wait_limit(db_session, tmp
         release.set()
         assert await asyncio.to_thread(closed.wait, 2), "采集结束后必须由后台收尾"
     assert executor.is_running is False
+
+
+def test_unavailable_project_does_not_block_efficiency(db_session):
+    """一个项目被删除/无权限，不应让全员能效归零。"""
+    projects = [Project(name="normal", project_id=1), Project(name="gone", project_id=2)]
+    db_session.add_all(projects)
+    db_session.commit()
+
+    class Gone(Exception):
+        response_code = 404
+
+    class MixedFake(FakeGitLab):
+        def get_branches(self, project_id, **kwargs):
+            self.branch_calls += 1
+            if project_id == 2:
+                raise Gone("404 Project Not Found")
+            return [{"name": "main"}]
+
+        def get_commits(self, project_id, since=None, until=None, **kwargs):
+            return [{"id": f"sha{project_id}", "author_name": "Alice", "author_email": "a@example.com",
+                     "message": "fix", "parent_ids": [], "committed_date": "2026-11-30T08:00:00+08:00"}]
+
+    written = []
+    aggregator = EfficiencyAggregator(db_session, lambda p: MixedFake(), {})
+    aggregator._upsert_author = lambda email, data, day: written.append(email)
+    result = aggregator.aggregate(date(2026, 11, 30))
+
+    assert written == ["a@example.com"]
+    assert result["projects_skipped"] == ["gone"]
+
+
+@pytest.mark.asyncio
+async def test_daily_review_returns_skipped_for_unavailable_project(db_session, tmp_path):
+    class Gone(Exception):
+        response_code = 404
+
+    db_session.add(Project(name="gone", project_id=121))
+    db_session.commit()
+
+    class UnavailableFake(FakeGitLab):
+        def get_branches(self, project_id, **kwargs):
+            raise Gone("404 Project Not Found")
+
+    fake = UnavailableFake()
+    fake.gitlab_url = "https://gitlab.example"
+    executor = TaskExecutor(fake, MagicMock(), StatsGenerator(), ReportMerger(),
+                            report_output_dir=str(tmp_path), db=db_session)
+    result = await executor.run_daily_review(121, "gone", target_date=date(2026, 11, 30))
+
+    assert result["status"] == "skipped"
+    assert "不可访问" in result["error"]
